@@ -1,0 +1,14 @@
+# Optional Linux-only scanner LAN visibility. Requires Compose supporting !reset.
+# Only the worker uses host networking; DB/Redis are bound to localhost.
+# Verify these ports and your host firewall before use. Never expose Redis publicly.
+services:
+  db:
+    ports: ["127.0.0.1:15432:5432"]
+  redis:
+    ports: ["127.0.0.1:16379:6379"]
+  worker:
+    network_mode: host
+    networks: !reset []
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ucam}:${POSTGRES_PASSWORD:-change-me-strong-password}@127.0.0.1:15432/${POSTGRES_DB:-ucam}
+      REDIS_URL: redis://127.0.0.1:16379/0

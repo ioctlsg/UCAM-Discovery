@@ -1,4 +1,4 @@
-name: ucam
+name: ucam-discovery
 
 services:
   db:
@@ -79,7 +79,7 @@ services:
     build: ./web
     restart: unless-stopped
     ports:
-      - "8080:80"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8081}:80"
     depends_on:
       - api
 
@@ -94,4 +94,4 @@ networks:
   default:
     ipam:
       config:
-        - subnet: 192.168.222.0/24
+        - subnet: ${DOCKER_SUBNET:-192.168.223.0/24}

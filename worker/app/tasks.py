@@ -6,6 +6,7 @@ than one /24 at a time even for a /16 job (256 chained tasks).
 """
 
 import logging
+from psycopg2.extras import Json
 
 from celery.signals import worker_ready
 
@@ -14,6 +15,7 @@ from .celery_app import app
 from .config import settings
 from .db import execute, get_conn, query
 from .nmap_runner import discover, version_detect
+from .scan_profiles import profile_options
 from .vendors import camera_evidence, lookup_oui
 
 log = logging.getLogger("ucam.worker")
@@ -49,21 +51,26 @@ def _upsert_assets(job_id: int, hosts: list[dict]) -> int:
                      h.get("camera_suggested"), h.get("camera_suggested_reason")),
                 )
                 asset_id = cur.fetchone()[0]
+                cur.execute("UPDATE ip_assets SET discovery_evidence = %s, discovery_checked_at = now(), "
+                            "os_guess = %s WHERE id = %s", (Json(h), h.get("os_guess"), asset_id))
+                # Older observations are stale, NOT evidence the port is closed.
+                cur.execute("UPDATE asset_ports SET state = 'stale' WHERE asset_id = %s", (asset_id,))
                 for p in h.get("ports", []):
                     if p["state"] != "open":
                         continue
                     cur.execute(
                         """
-                        INSERT INTO asset_ports (asset_id, port, protocol, state, service, product, version)
-                        VALUES (%s, %s, %s, 'open', %s, %s, %s)
+                        INSERT INTO asset_ports (asset_id, port, protocol, state, service, product, version, last_job_id)
+                        VALUES (%s, %s, %s, 'open', %s, %s, %s, %s)
                         ON CONFLICT (asset_id, port, protocol) DO UPDATE SET
                             state = 'open',
                             service = COALESCE(EXCLUDED.service, asset_ports.service),
                             product = COALESCE(EXCLUDED.product, asset_ports.product),
                             version = COALESCE(EXCLUDED.version, asset_ports.version),
+                            last_job_id = EXCLUDED.last_job_id,
                             updated_at = now()
                         """,
-                        (asset_id, p["port"], p["protocol"], p.get("service"), p.get("product"), p.get("version")),
+                        (asset_id, p["port"], p["protocol"], p.get("service"), p.get("product"), p.get("version"), job_id),
                     )
                 seen += 1
         conn.commit()
@@ -128,7 +135,7 @@ def scan_subnet(self, subnet_task_id: int) -> None:
     if task is None:
         log.warning("Subnet task %s vanished", subnet_task_id)
         return
-    job = query("SELECT id, status FROM scan_jobs WHERE id = %s", (task["job_id"],), one=True)
+    job = query("SELECT id, status, profile FROM scan_jobs WHERE id = %s", (task["job_id"],), one=True)
     if job is None or job["status"] != "running" or task["status"] == "skipped":
         log.info("Subnet task %s no longer runnable (job=%s)", subnet_task_id, job and job["status"])
         return
@@ -138,23 +145,27 @@ def scan_subnet(self, subnet_task_id: int) -> None:
     log.info("Scanning %s (job %s, task %s)", subnet, job["id"], subnet_task_id)
 
     try:
-        hosts, reliable = discover(subnet, settings.SCAN_TIMING, settings.PING_TIMEOUT_SECONDS)
+        opts = profile_options(job["profile"], settings.SCAN_TIMING, settings.SCAN_PORTS)
+        hosts, reliable = discover(subnet, opts["timing"], settings.PING_TIMEOUT_SECONDS)
         by_ip = {h["ip"]: h for h in hosts}
 
         live_ips = sorted(by_ip)
         if live_ips:
             for h in version_detect(
                 live_ips,
-                settings.SCAN_TIMING,
-                settings.SCAN_PORTS,
+                opts["timing"],
+                opts["ports"],
                 settings.VERSION_BATCH_SIZE,
                 settings.VERSION_TIMEOUT_SECONDS,
                 os_detect=settings.SCAN_OS,
                 raw_ok=reliable,
                 os_min_accuracy=settings.OS_MIN_ACCURACY,
+                scripts=opts["scripts"],
             ):
                 merged = by_ip.setdefault(h["ip"], {**h, "ports": []})
                 merged["ports"] = h["ports"]  # version-detect results win
+                merged["os_accuracy"] = h.get("os_accuracy")
+                merged["host_scripts"] = h.get("host_scripts", [])
                 for key in ("mac", "hostname", "os_guess"):
                     if h.get(key) and not merged.get(key):
                         merged[key] = h[key]
@@ -169,6 +180,9 @@ def scan_subnet(self, subnet_task_id: int) -> None:
             for r in query("SELECT host(ip) AS ip, mac FROM ip_assets WHERE ip <<= %s::cidr", (subnet,))
         }
         for h in final_hosts:
+            h["scan_profile"] = job["profile"]
+            h["raw_socket_discovery"] = reliable
+            h["scan_options"] = opts
             mac = h.get("mac") or known.get(h["ip"])
             h["mac"] = mac
             oui_vendor, oui_class = lookup_oui(mac)

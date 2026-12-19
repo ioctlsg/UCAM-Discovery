@@ -309,6 +309,17 @@ async function openAssetModal(id) {
   $("#am-virtual").checked = !!a.is_virtual;
   $("#am-error").textContent = "";
   $("#asset-modal").classList.remove("hidden");
+  $("#am-evidence").textContent = "Loading…";
+  try {
+    const detail = await api(`/assets/${id}`);
+    if (assetModalId === id) $("#am-evidence").textContent = JSON.stringify({
+      checked_at: detail.discovery_checked_at,
+      evidence: detail.discovery_evidence,
+      port_observations: detail.ports
+    }, null, 2);
+  } catch (err) {
+    if (assetModalId === id) $("#am-evidence").textContent = err.message;
+  }
   // host picker: another discovered asset, never the asset itself
   try {
     const inv = await api("/assets?limit=500&offset=0&sort=ip&dir=asc&alive=true");
@@ -523,7 +534,7 @@ function statusBadge(s) {
 $("#scan-start").addEventListener("click", async () => {
   $("#scan-error").textContent = "";
   try {
-    await api("/scans", { method: "POST", body: JSON.stringify({ target: $("#scan-target").value.trim() }) });
+    await api("/scans", { method: "POST", body: JSON.stringify({ target: $("#scan-target").value.trim(), profile: $("#scan-profile").value }) });
     $("#scan-target").value = "";
     refreshScans();
   } catch (err) {
@@ -549,7 +560,7 @@ window.deleteScan = async (id) => {
 
 window.showSubnets = async (id) => {
   const job = await api(`/scans/${id}`);
-  $("#detail-title").textContent = `— job #${id} (${job.target_cidr})`;
+  $("#detail-title").textContent = `— job #${id} (${job.target_cidr}, ${job.profile})`;
   $("#subnet-list").innerHTML = job.subnets
     .map((t) => `<span class="chip ${t.status}" title="${t.error || ""}">${t.subnet}${t.live_hosts != null ? " · " + t.live_hosts : ""}</span>`)
     .join("");

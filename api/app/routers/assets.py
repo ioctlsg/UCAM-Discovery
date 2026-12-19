@@ -24,16 +24,16 @@ SORTABLE = {
 # Scan-data suggestion only — a hint for the UI, never an instruction to probe.
 AUTO_HIK_EXPR = """(
     position('hik' in lower(coalesce(a.vendor, ''))) > 0
-    OR EXISTS (SELECT 1 FROM asset_ports c1 WHERE c1.asset_id = a.id
+    OR EXISTS (SELECT 1 FROM asset_ports c1 WHERE c1.asset_id = a.id AND c1.state = 'open'
                AND position('hikvision' in lower(coalesce(c1.product, ''))) > 0)
-    OR (EXISTS (SELECT 1 FROM asset_ports c2 WHERE c2.asset_id = a.id AND c2.port = 554)
-        AND EXISTS (SELECT 1 FROM asset_ports c3 WHERE c3.asset_id = a.id
+    OR (EXISTS (SELECT 1 FROM asset_ports c2 WHERE c2.asset_id = a.id AND c2.state = 'open' AND c2.port = 554)
+        AND EXISTS (SELECT 1 FROM asset_ports c3 WHERE c3.asset_id = a.id AND c3.state = 'open'
                     AND c3.port IN (80, 443, 8000)))
 )"""
 
 # Suggestion from scan data only. Engines (enrich/audit/apply, later NTP) run ONLY
 # on assets the operator explicitly selected in the dropdown — see HIK_RESOLVED_EXPR.
-RTSP_EXPR = """EXISTS (SELECT 1 FROM asset_ports r WHERE r.asset_id = a.id AND r.port = 554)"""
+RTSP_EXPR = """EXISTS (SELECT 1 FROM asset_ports r WHERE r.asset_id = a.id AND r.state = 'open' AND r.port = 554)"""
 
 # Engines (enrich/audit/apply, NTP) run ONLY on the operator's explicit choice.
 HIK_RESOLVED_EXPR = "coalesce(a.camera_vendor, '') = 'hikvision'"
@@ -75,7 +75,7 @@ SELECT a.id, host(a.ip) AS ip, a.mac, a.vendor, a.hostname, a.os_guess,
                ', ' ORDER BY p.port, p.protocol),
            '') AS services
 FROM ip_assets a
-LEFT JOIN asset_ports p ON p.asset_id = a.id
+LEFT JOIN asset_ports p ON p.asset_id = a.id AND p.state = 'open'
 """
 
 
@@ -411,7 +411,7 @@ def get_asset(asset_id: int, principal: dict = Depends(require_scope("read"))):
         "SELECT id, host(ip) AS ip, mac, vendor, hostname, os_guess, alive, first_seen, last_seen, last_job_id,"
         " device_model, firmware_version, firmware_release_date, serial_number, hardware_version,"
         " device_type, device_checked_at, syslog_status, syslog_server,"
-        " description, lat, lng, is_virtual, runs_on_id"
+        " description, lat, lng, is_virtual, runs_on_id, discovery_evidence, discovery_checked_at"
         " FROM ip_assets WHERE id = %s",
         (asset_id,),
         one=True,
@@ -419,7 +419,7 @@ def get_asset(asset_id: int, principal: dict = Depends(require_scope("read"))):
     if not asset:
         raise HTTPException(status_code=404, detail="Asset not found")
     asset["ports"] = query(
-        "SELECT port, protocol, state, service, product, version, updated_at"
+        "SELECT port, protocol, state, service, product, version, updated_at, last_job_id"
         " FROM asset_ports WHERE asset_id = %s ORDER BY port, protocol",
         (asset_id,),
     )

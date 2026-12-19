@@ -34,7 +34,7 @@ _RAW_SOCKET_HINTS = (
     "raw sockets",
     "permission denied",
     "couldn't find device",
-    "PcapErrno",
+    "pcaperrno",
 )
 
 # TCP SYN-ping ports: everyday infrastructure + the camera estate (RTSP 554,
@@ -75,7 +75,7 @@ def _run(args: list[str], timeout: int) -> ET.Element:
             raise NmapError(f"nmap {' '.join(args)} produced no output: {proc.stderr[:500]}")
         if any(h in stderr for h in _RAW_SOCKET_HINTS):
             raise NmapError(f"RAW_SOCKETS: {proc.stderr[:500]}")
-        if proc.returncode != 0 and root.find("runstats") is None:
+        if proc.returncode != 0 or root.find("runstats/finished") is None or root.find("runstats/finished").get("exit") != "success":
             raise NmapError(f"nmap failed ({proc.returncode}): {proc.stderr[:500]}")
         return root
     finally:
@@ -136,11 +136,20 @@ def _hosts_from_root(
                     "service": svc.get("name") if svc is not None else None,
                     "product": svc.get("product") if svc is not None else None,
                     "version": svc.get("version") if svc is not None else None,
+                    "extra_info": svc.get("extrainfo") if svc is not None else None,
+                    "tunnel": svc.get("tunnel") if svc is not None else None,
+                    "cpe": [c.text for c in svc.findall("cpe")] if svc is not None else [],
+                    "scripts": [{"id": s.get("id"), "output": (s.get("output") or "")[:8192]}
+                                for s in port.findall("script")[:20]],
                 }
             )
         if ip:
             hosts.append(
-                {"ip": ip, "mac": mac, "hostname": hostname, "os_guess": os_guess, "ports": ports}
+                {"ip": ip, "mac": mac, "hostname": hostname, "os_guess": os_guess, "ports": ports,
+                 "up_reason": reason,
+                 "os_accuracy": best_acc if best_acc >= 0 else None,
+                 "host_scripts": [{"id": s.get("id"), "output": (s.get("output") or "")[:8192]}
+                                  for s in host.findall("hostscript/script")[:20]]}
             )
     return hosts
 
@@ -183,6 +192,7 @@ def version_detect(
     os_detect: bool = False,
     raw_ok: bool = True,
     os_min_accuracy: int = 0,
+    scripts: str | None = None,
 ) -> list[dict]:
     """Phase 2: port scan the discovered hosts, then version-detect the open ones.
 
@@ -212,11 +222,13 @@ def version_detect(
             if open_ports:
                 by_ports.setdefault(open_ports, []).append(h)
         for open_ports, group in by_ports.items():
-            probe = ",".join(str(p) for p in open_ports[:64])
+            probe = ",".join(str(p) for p in open_ports)
             for j in range(0, len(group), batch_size):
                 chunk = group[j : j + batch_size]
                 vroot = _run(
-                    ["-Pn", "-n", "-sV", "-T" + timing, "-p", probe, *[h["ip"] for h in chunk]],
+                    ["-Pn", "-n", "-sV", "-T" + timing, "-p", probe, *scan_args,
+                     *(["--script", scripts, "--script-timeout", "30s"] if scripts else []),
+                     *[h["ip"] for h in chunk]],
                     timeout,
                 )
                 for vh in _hosts_from_root(vroot):
@@ -227,7 +239,7 @@ def version_detect(
                     for p in target["ports"]:
                         src = vsvc.get((p["port"], p["protocol"]))
                         if src:
-                            for key in ("service", "product", "version"):
+                            for key in ("service", "product", "version", "extra_info", "tunnel", "cpe", "scripts"):
                                 if src.get(key):
                                     p[key] = src[key]
                     if vh.get("mac") and not target.get("mac"):

@@ -142,6 +142,8 @@
     <section class="card">
       <h2>New scan</h2>
       <div class="toolbar">
+        <label for="scan-profile">Discovery profile</label>
+        <select id="scan-profile"><option value="quick">Quick — top 100 TCP ports</option><option value="detailed">Detailed — top 1000 TCP ports + identification scripts</option></select>
         <input id="scan-target" placeholder="Target CIDR or single IP, e.g. 10.0.0.0/16 or 10.0.5.64">
         <button id="scan-start" class="primary">Start scan</button>
       </div>
@@ -378,6 +380,9 @@
         </div>
         <p class="small" id="am-virtual-hint"></p>
       </div>
+      <details><summary>Latest discovery evidence</summary>
+        <p class="small">Network observations, not verified camera identity. Older port observations are labelled stale. Scripts may be absent when unavailable.</p>
+        <pre id="am-evidence" style="white-space:pre-wrap;max-height:300px;overflow:auto"></pre></details>
       <p id="am-error" class="error"></p>
       <div class="toolbar" style="justify-content:flex-end;margin:0">
         <button id="am-cancel" class="ghost">Cancel</button>

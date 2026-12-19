@@ -1,3 +1,10 @@
+# UCAM Discovery
+
+Independent UCAM development repository with Quick/Detailed discovery profiles,
+script evidence and freshness tracking. **[Setup, limits and tests](docs/DISCOVERY.md)**.
+Default local UI port: **8081**, separate from the existing UCAM deployment.
+Original upstream documentation follows; where ports/names differ use the guide above.
+
 # UCAM — Unify Configuration and Asset Management
 
 **Network asset discovery + Hikvision camera syslog enrolment** in one 3-tier containerized app.
